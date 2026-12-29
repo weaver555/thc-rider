@@ -1,0 +1,235 @@
+name: Build THC Rider APK
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: thc-rider-apk-build
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Android SDK Packages
+        run: |
+          set -euo pipefail
+          SDKMANAGER="/usr/local/lib/android/sdk/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER="$(find /usr/local/lib/android/sdk/cmdline-tools -maxdepth 3 -name sdkmanager -type f | head -n 1)"
+          fi
+          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0"
+
+      - name: Scaffold Android WebView Project
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          files = {
+              "settings.gradle.kts": (
+                  'pluginManagement {\n'
+                  '  repositories {\n'
+                  '    google()\n'
+                  '    mavenCentral()\n'
+                  '    gradlePluginPortal()\n'
+                  '  }\n'
+                  '}\n'
+                  'dependencyResolutionManagement {\n'
+                  '  repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)\n'
+                  '  repositories {\n'
+                  '    google()\n'
+                  '    mavenCentral()\n'
+                  '  }\n'
+                  '}\n'
+                  'rootProject.name = "THC Rider"\n'
+                  'include(":app")\n'
+              ),
+              "build.gradle.kts": (
+                  'plugins {\n'
+                  '  id("com.android.application") version "8.5.2" apply false\n'
+                  '}\n'
+              ),
+              "app/build.gradle.kts": (
+                  'plugins {\n'
+                  '  id("com.android.application")\n'
+                  '}\n'
+                  'android {\n'
+                  '  namespace = "ph.thc.rider"\n'
+                  '  compileSdk = 34\n'
+                  '  defaultConfig {\n'
+                  '    applicationId = "ph.thc.rider"\n'
+                  '    minSdk = 24\n'
+                  '    targetSdk = 34\n'
+                  '    versionCode = 1\n'
+                  '    versionName = "1.0.0"\n'
+                  '  }\n'
+                  '  buildTypes {\n'
+                  '    release {\n'
+                  '      isMinifyEnabled = false\n'
+                  '    }\n'
+                  '  }\n'
+                  '  compileOptions {\n'
+                  '    sourceCompatibility = JavaVersion.VERSION_17\n'
+                  '    targetCompatibility = JavaVersion.VERSION_17\n'
+                  '  }\n'
+                  '}\n'
+              ),
+              "app/src/main/res/values/strings.xml": (
+                  '<resources>\n'
+                  '  <string name="app_name">THC Rider</string>\n'
+                  '</resources>\n'
+              ),
+              "app/src/main/AndroidManifest.xml": (
+                  '<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n'
+                  '  <uses-permission android:name="android.permission.INTERNET" />\n'
+                  '  <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n'
+                  '  <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n'
+                  '  <application\n'
+                  '    android:label="@string/app_name"\n'
+                  '    android:icon="@mipmap/ic_launcher"\n'
+                  '    android:roundIcon="@mipmap/ic_launcher"\n'
+                  '    android:usesCleartextTraffic="false">\n'
+                  '    <activity\n'
+                  '      android:name=".MainActivity"\n'
+                  '      android:exported="true"\n'
+                  '      android:configChanges="orientation|screenSize|keyboardHidden">\n'
+                  '      <intent-filter>\n'
+                  '        <action android:name="android.intent.action.MAIN" />\n'
+                  '        <category android:name="android.intent.category.LAUNCHER" />\n'
+                  '      </intent-filter>\n'
+                  '    </activity>\n'
+                  '  </application>\n'
+                  '</manifest>\n'
+              ),
+              "app/src/main/java/ph/thc/rider/MainActivity.java": (
+                  'package ph.thc.rider;\n\n'
+                  'import android.app.Activity;\n'
+                  'import android.content.Intent;\n'
+                  'import android.net.Uri;\n'
+                  'import android.os.Bundle;\n'
+                  'import android.webkit.ValueCallback;\n'
+                  'import android.webkit.WebChromeClient;\n'
+                  'import android.webkit.WebSettings;\n'
+                  'import android.webkit.WebView;\n'
+                  'import android.webkit.WebViewClient;\n\n'
+                  'public class MainActivity extends Activity {\n'
+                  '  private static final int FILE_CHOOSER_RESULT = 1001;\n'
+                  '  private ValueCallback<Uri[]> filePathCallback;\n'
+                  '  private WebView webView;\n\n'
+                  '  @Override\n'
+                  '  protected void onCreate(Bundle savedInstanceState) {\n'
+                  '    super.onCreate(savedInstanceState);\n'
+                  '    webView = new WebView(this);\n'
+                  '    WebSettings s = webView.getSettings();\n'
+                  '    s.setJavaScriptEnabled(true);\n'
+                  '    s.setDomStorageEnabled(true);\n'
+                  '    s.setDatabaseEnabled(true);\n'
+                  '    s.setMediaPlaybackRequiresUserGesture(false);\n\n'
+                  '    webView.setWebViewClient(new WebViewClient() {\n'
+                  '      @Override\n'
+                  '      public boolean shouldOverrideUrlLoading(WebView view, String url) {\n'
+                  '        if (url.startsWith("sms:") || url.startsWith("tel:")) {\n'
+                  '          startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));\n'
+                  '          return true;\n'
+                  '        }\n'
+                  '        return false;\n'
+                  '      }\n'
+                  '    });\n\n'
+                  '    webView.setWebChromeClient(new WebChromeClient() {\n'
+                  '      @Override\n'
+                  '      public boolean onShowFileChooser(WebView wv, ValueCallback<Uri[]> cb, FileChooserParams params) {\n'
+                  '        if (filePathCallback != null) filePathCallback.onReceiveValue(null);\n'
+                  '        filePathCallback = cb;\n'
+                  '        Intent intent = params.createIntent();\n'
+                  '        startActivityForResult(intent, FILE_CHOOSER_RESULT);\n'
+                  '        return true;\n'
+                  '      }\n'
+                  '    });\n\n'
+                  '    webView.loadUrl("https://weaver555.github.io/thc-menu/?page=rider");\n'
+                  '    setContentView(webView);\n'
+                  '  }\n\n'
+                  '  @Override\n'
+                  '  protected void onActivityResult(int requestCode, int resultCode, Intent data) {\n'
+                  '    super.onActivityResult(requestCode, resultCode, data);\n'
+                  '    if (requestCode == FILE_CHOOSER_RESULT && filePathCallback != null) {\n'
+                  '      Uri[] results = WebChromeClient.FileChooserParams.parseResult(resultCode, data);\n'
+                  '      filePathCallback.onReceiveValue(results);\n'
+                  '      filePathCallback = null;\n'
+                  '    }\n'
+                  '  }\n\n'
+                  '  @Override\n'
+                  '  public void onBackPressed() {\n'
+                  '    if (webView != null && webView.canGoBack()) {\n'
+                  '      webView.goBack();\n'
+                  '    } else {\n'
+                  '      super.onBackPressed();\n'
+                  '    }\n'
+                  '  }\n'
+                  '}\n'
+              ),
+          }
+
+          for rel, content in files.items():
+              p = Path(rel)
+              p.parent.mkdir(parents=True, exist_ok=True)
+              p.write_text(content, encoding="utf-8")
+          PY
+
+      - name: Add THC Launcher Icon
+        run: |
+          set -euo pipefail
+          mkdir -p app/src/main/res/mipmap-nodpi
+          curl -fsSL "https://weaver555.github.io/thc-menu/icon-192.png" -o app/src/main/res/mipmap-nodpi/ic_launcher.png
+
+      - name: Install Gradle 8.7 & Build Debug APK
+        run: |
+          set -euo pipefail
+          curl -fsSL https://services.gradle.org/distributions/gradle-8.7-bin.zip -o /tmp/gradle.zip
+          unzip -q /tmp/gradle.zip -d /tmp/gradle
+          /tmp/gradle/gradle-8.7/bin/gradle assembleDebug --no-daemon
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: thc-rider-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Reset latest release if present
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          REL_ID=$(gh api "repos/${REPO}/releases/tags/latest" --jq '.id' 2>/dev/null || true)
+          if [ -n "$REL_ID" ]; then
+            gh api -X DELETE "repos/${REPO}/releases/${REL_ID}" || true
+          fi
+          git push origin :refs/tags/latest 2>/dev/null || true
+
+      - name: Publish to Latest Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: THC Rider Latest APK
+          files: app/build/outputs/apk/debug/app-debug.apk
+          make_latest: true
